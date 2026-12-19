@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#6a4ce2">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Habit Quest">
+  <title>Habit Quest – Nhiệm vụ mỗi ngày</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar" id="topbar" aria-live="polite"></header>
+
+  <main id="main">
+    <section id="tab-today" class="tab" data-tab="today"></section>
+    <section id="tab-quests" class="tab" data-tab="quests" hidden></section>
+    <section id="tab-stats" class="tab" data-tab="stats" hidden></section>
+    <section id="tab-settings" class="tab" data-tab="settings" hidden></section>
+  </main>
+
+  <nav class="tabbar" aria-label="Điều hướng">
+    <button class="tabbtn" data-go="today" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/></svg>
+      <span>Hôm nay</span>
+    </button>
+    <button class="tabbtn" data-go="quests">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4"/><path d="M6 4h11l-2.5 4L17 12H6"/></svg>
+      <span>Nhiệm vụ</span>
+    </button>
+    <button class="tabbtn" data-go="stats">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-5"/><path d="M12 16V6"/><path d="M17 16v-8"/></svg>
+      <span>Thống kê</span>
+    </button>
+    <button class="tabbtn" data-go="settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>
+      <span>Cài đặt</span>
+    </button>
+  </nav>
+
+  <!-- Thêm / sửa nhiệm vụ -->
+  <dialog id="taskDlg" class="sheet" aria-labelledby="taskDlgTitle">
+    <form id="taskForm" method="dialog" novalidate>
+      <div class="sheet-head">
+        <h2 id="taskDlgTitle">Thêm nhiệm vụ</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Đóng">✕</button>
+      </div>
+
+      <div class="field-row">
+        <input name="emoji" class="emoji-in" maxlength="8" aria-label="Biểu tượng" autocomplete="off">
+        <input name="name" placeholder="Tên nhiệm vụ, ví dụ: Chạy bộ" aria-label="Tên nhiệm vụ" required autocomplete="off">
+      </div>
+      <div class="emoji-picks" id="emojiPicks"></div>
+
+      <fieldset class="seg-field">
+        <legend>Cách ghi nhận</legend>
+        <div class="seg seg-4">
+          <label><input type="radio" name="type" value="check" checked><span>✓ Tick</span></label>
+          <label><input type="radio" name="type" value="count"><span>＋ Đếm</span></label>
+          <label><input type="radio" name="type" value="number"><span># Số đo</span></label>
+          <label><input type="radio" name="type" value="photo"><span>◉ Ảnh</span></label>
+        </div>
+      </fieldset>
+
+      <label class="field unit-field">
+        <span>Đơn vị</span>
+        <input name="unit" placeholder="kg, cốc, phút…" autocomplete="off">
+      </label>
+
+      <fieldset class="seg-field">
+        <legend>Chu kỳ đánh giá</legend>
+        <div class="seg">
+          <label><input type="radio" name="period" value="day" checked><span>Mỗi ngày</span></label>
+          <label><input type="radio" name="period" value="week"><span>Mỗi tuần</span></label>
+        </div>
+      </fieldset>
+
+      <fieldset class="levels-field">
+        <legend>Mức yêu cầu</legend>
+        <p class="hint" id="levelHint"></p>
+        <div id="levelRows"></div>
+        <button type="button" class="btn ghost small" id="addLevel">＋ Thêm mức</button>
+      </fieldset>
+
+      <label class="field">
+        <span>XP cho mỗi mức đạt được</span>
+        <input name="xp" type="number" inputmode="numeric" min="0" step="1" value="10">
+      </label>
+
+      <p class="form-error" id="taskError" role="alert"></p>
+
+      <div class="sheet-foot">
+        <button type="button" class="btn danger ghost" id="deleteTask">Xoá</button>
+        <span class="grow"></span>
+        <button type="button" class="btn ghost" data-close>Huỷ</button>
+        <button type="submit" class="btn primary">Lưu</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Xem ảnh -->
+  <dialog id="photoDlg" class="lightbox" aria-label="Xem ảnh">
+    <figure>
+      <img id="photoImg" alt="">
+      <figcaption id="photoCap"></figcaption>
+    </figure>
+    <button type="button" class="icon-btn lb-close" data-close aria-label="Đóng">✕</button>
+  </dialog>
+
+  <div id="tip" class="tip" role="tooltip" hidden></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "name": "Habit Quest",
+  "short_name": "Habit Quest",
+  "description": "Theo dõi thói quen hằng ngày và hằng tuần",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f3f8",
+  "theme_color": "#6a4ce2",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
