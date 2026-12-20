@@ -19,6 +19,7 @@
   <main id="main">
     <section id="tab-today" class="tab" data-tab="today"></section>
     <section id="tab-quests" class="tab" data-tab="quests" hidden></section>
+    <section id="tab-score" class="tab" data-tab="score" hidden></section>
     <section id="tab-stats" class="tab" data-tab="stats" hidden></section>
     <section id="tab-settings" class="tab" data-tab="settings" hidden></section>
   </main>
@@ -31,6 +32,10 @@
     <button class="tabbtn" data-go="quests">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4"/><path d="M6 4h11l-2.5 4L17 12H6"/></svg>
       <span>Nhiệm vụ</span>
+    </button>
+    <button class="tabbtn" data-go="score">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>
+      <span>Điểm</span>
     </button>
     <button class="tabbtn" data-go="stats">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-5"/><path d="M12 16V6"/><path d="M17 16v-8"/></svg>
@@ -84,12 +89,9 @@
         <p class="hint" id="levelHint"></p>
         <div id="levelRows"></div>
         <button type="button" class="btn ghost small" id="addLevel">＋ Thêm mức</button>
+        <p class="hint" style="margin:8px 0 0">Đạt mức đầu tiên = hoàn thành (được cộng điểm), không đạt = trượt (bị trừ điểm). Các mức cao hơn là huy hiệu để phấn đấu thêm.</p>
       </fieldset>
 
-      <label class="field">
-        <span>XP cho mỗi mức đạt được</span>
-        <input name="xp" type="number" inputmode="numeric" min="0" step="1" value="10">
-      </label>
 
       <p class="form-error" id="taskError" role="alert"></p>
 
@@ -98,6 +100,28 @@
         <span class="grow"></span>
         <button type="button" class="btn ghost" data-close>Huỷ</button>
         <button type="submit" class="btn primary">Lưu</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Đóng phạt -->
+  <dialog id="fineDlg" class="sheet" aria-labelledby="fineTitle">
+    <form id="fineForm" method="dialog" novalidate>
+      <div class="sheet-head">
+        <h2 id="fineTitle">Đóng phạt</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Đóng">✕</button>
+      </div>
+      <p class="fine-what" id="fineWhat"></p>
+      <label class="field">
+        <span>Bạn đã đóng phạt bằng gì?</span>
+        <textarea name="note" class="note-area" rows="3" placeholder="Ví dụ: chuyển 50k vào quỹ, 50 cái hít đất…"></textarea>
+      </label>
+      <div class="chips" id="fineSuggest"></div>
+      <p class="form-error" id="fineError" role="alert"></p>
+      <div class="sheet-foot">
+        <span class="grow"></span>
+        <button type="button" class="btn ghost" data-close>Huỷ</button>
+        <button type="submit" class="btn primary" id="fineSubmit">Đã đóng phạt</button>
       </div>
     </form>
   </dialog>

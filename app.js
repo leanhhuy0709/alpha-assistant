@@ -13,6 +13,7 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const fmtNum = (n) => String(+Number(n).toFixed(2)).replace('.', ',');
   const pct = (r) => (r == null ? '–' : Math.round(r * 100) + '%');
+  const signed = (n) => (n > 0 ? '+' + fmtNum(n) : n < 0 ? '−' + fmtNum(-n) : '0');
 
   const pad = (n) => String(n).padStart(2, '0');
   const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -34,44 +35,33 @@
   const EMOJIS = ['🏋️', '🏃', '🧘', '🧴', '🚿', '🦷', '💧', '🥗', '😴', '📚', '✍️', '⚖️', '📸', '💊', '🚶', '🧹', '💰', '🎯', '🎸', '🌱', '☀️', '📵'];
 
   /* ---------------- State ---------------- */
-  function defaultRanks() {
-    return [
-      { name: 'Tân binh', xp: 0 },
-      { name: 'Chăm chỉ', xp: 150 },
-      { name: 'Kiên trì', xp: 500 },
-      { name: 'Chiến binh', xp: 1200 },
-      { name: 'Bậc thầy', xp: 2500 },
-      { name: 'Huyền thoại', xp: 5000 },
-    ];
-  }
-
   function defaultTasks() {
     const created = todayKey();
-    const mk = (o) => ({ id: uid(), unit: '', xp: 10, createdAt: created, ...o });
+    const mk = (o) => ({ id: uid(), unit: '', createdAt: created, ...o });
     return [
-      mk({ name: 'Tập gym', emoji: '🏋️', type: 'check', period: 'week', xp: 20,
+      mk({ name: 'Tập gym', emoji: '🏋️', type: 'check', period: 'week',
         levels: [{ name: 'Đồng', target: 2 }, { name: 'Bạc', target: 3 }, { name: 'Vàng', target: 5 }] }),
-      mk({ name: 'Skin care', emoji: '🧴', type: 'check', period: 'day', xp: 10, levels: [{ name: 'Đạt', target: 1 }] }),
-      mk({ name: 'Tắm', emoji: '🚿', type: 'check', period: 'day', xp: 5, levels: [{ name: 'Đạt', target: 1 }] }),
-      mk({ name: 'Uống nước', emoji: '💧', type: 'count', unit: 'cốc', period: 'day', xp: 5,
+      mk({ name: 'Skin care', emoji: '🧴', type: 'check', period: 'day', levels: [{ name: 'Đạt', target: 1 }] }),
+      mk({ name: 'Tắm', emoji: '🚿', type: 'check', period: 'day', levels: [{ name: 'Đạt', target: 1 }] }),
+      mk({ name: 'Uống nước', emoji: '💧', type: 'count', unit: 'cốc', period: 'day',
         levels: [{ name: 'Đủ', target: 6 }, { name: 'Tốt', target: 8 }] }),
-      mk({ name: 'Cân nặng', emoji: '⚖️', type: 'number', unit: 'kg', period: 'week', xp: 10, levels: [{ name: 'Đã cân', target: 1 }] }),
-      mk({ name: 'Ảnh tiến độ', emoji: '📸', type: 'photo', period: 'week', xp: 15, levels: [{ name: 'Đã chụp', target: 1 }] }),
+      mk({ name: 'Cân nặng', emoji: '⚖️', type: 'number', unit: 'kg', period: 'week', levels: [{ name: 'Đã cân', target: 1 }] }),
+      mk({ name: 'Ảnh tiến độ', emoji: '📸', type: 'photo', period: 'week', levels: [{ name: 'Đã chụp', target: 1 }] }),
     ];
   }
 
   function defaultState() {
-    return { version: 1, tasks: defaultTasks(), logs: {}, notes: {}, ranks: defaultRanks(), settings: { streakThreshold: 80 } };
+    return { version: 2, tasks: defaultTasks(), logs: {}, notes: {}, fines: {}, settings: { streakThreshold: 80, reward: 1, penalty: 5, scoreStart: todayKey() } };
   }
 
   function normalize(s) {
     const d = defaultState();
     return {
-      version: 1,
+      version: 2,
       tasks: Array.isArray(s.tasks) ? s.tasks.filter((t) => t && t.id && Array.isArray(t.levels) && t.levels.length) : d.tasks,
       logs: s.logs && typeof s.logs === 'object' ? s.logs : {},
       notes: s.notes && typeof s.notes === 'object' ? s.notes : {},
-      ranks: Array.isArray(s.ranks) && s.ranks.length ? s.ranks : d.ranks,
+      fines: s.fines && typeof s.fines === 'object' ? s.fines : {},
       settings: { ...d.settings, ...(s.settings || {}) },
     };
   }
@@ -89,8 +79,10 @@
 
   let state = load();
   let photos = loadPhotos();
+  let evCache = null; // cache danh sách chấm điểm, xoá mỗi lần lưu
 
   function save() {
+    evCache = null;
     try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
     catch (e) { toast('Không lưu được: bộ nhớ trình duyệt đã đầy', 'error'); return false; }
   }
@@ -148,30 +140,57 @@
     return parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : null;
   }
 
-  function xpBetween(start, end) {
-    let xp = 0;
-    const dates = Object.keys(state.logs);
+  /* ---------------- Điểm số ----------------
+   * Mỗi việc hằng ngày được chấm mỗi ngày, việc hằng tuần chấm theo tuần:
+   * đạt mức đầu tiên → +reward, trượt → −penalty. Kỳ đang diễn ra chỉ được
+   * chấm khi đã đạt (chưa đạt thì còn chờ, chưa bị trừ).
+   * Lần trượt đã đóng phạt (state.fines) được cộng lại đúng số điểm đã trừ. */
+  const REWARD = () => Number(state.settings.reward) || 0;
+  const PENALTY = () => Number(state.settings.penalty) || 0;
+  const fineKey = (t, k) => `${t.id}|${k}`;
+
+  function scoreEvents() {
+    const today = todayKey();
+    if (evCache && evCache.today === today) return evCache.list;
+    const start = state.settings.scoreStart || today;
+    const ws0 = weekStart(today);
+    const list = [];
     for (const t of state.tasks) {
-      const periods = new Set();
-      for (const d of dates) if (state.logs[d]?.[t.id] != null) periods.add(t.period === 'week' ? weekStart(d) : d);
-      for (const p of periods) {
-        const pEnd = t.period === 'week' ? addDays(p, 6) : p;
-        if (start && pEnd < start) continue;
-        if (end && p > end) continue;
-        xp += levelInfo(t, p).reached * (Number(t.xp) || 0);
+      const from = (t.createdAt || start) > start ? t.createdAt : start;
+      if (t.period === 'day') {
+        for (let k = from; k <= today; k = addDays(k, 1)) {
+          if (levelInfo(t, k).reached >= 1) list.push({ t, k, at: k, pass: true });
+          else if (k < today) list.push({ t, k, at: k, pass: false, fine: state.fines[fineKey(t, k)] || null });
+        }
+      } else {
+        for (let ws = weekStart(from); ws <= ws0; ws = addDays(ws, 7)) {
+          const end = addDays(ws, 6);
+          if (levelInfo(t, ws).reached >= 1) list.push({ t, k: ws, at: end, pass: true });
+          else if (ws < ws0) list.push({ t, k: ws, at: end, pass: false, fine: state.fines[fineKey(t, ws)] || null });
+        }
       }
     }
-    return xp;
+    list.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    evCache = { today, list };
+    return list;
   }
-  const totalXP = () => xpBetween(null, null);
+  const evPoints = (e) => (e.pass ? REWARD() : e.fine ? 0 : -PENALTY());
+  function scoreBetween(start, end) {
+    return scoreEvents().reduce((a, e) => a + ((!start || e.at >= start) && (!end || e.at <= end) ? evPoints(e) : 0), 0);
+  }
+  const totalScore = () => scoreBetween(null, null);
+  const unpaidFines = () => scoreEvents().filter((e) => !e.pass && !e.fine);
 
-  function rankInfo(xp) {
-    const r = [...state.ranks].sort((a, b) => a.xp - b.xp);
-    let i = 0;
-    r.forEach((x, j) => { if (xp >= x.xp) i = j; });
-    const cur = r[i], next = r[i + 1];
-    const p = next ? clamp((xp - cur.xp) / (next.xp - cur.xp), 0, 1) : 1;
-    return { level: i + 1, cur, next, pct: p };
+  /** 'pass' | 'fail' | 'paid' | 'pending' | null (ngoài thời gian tính điểm) cho kỳ chứa ngày k */
+  function scoreStatus(t, k) {
+    const today = todayKey();
+    const p = t.period === 'week' ? weekStart(k) : k;
+    const end = t.period === 'week' ? addDays(p, 6) : p;
+    if (end < (state.settings.scoreStart || today) || !exists(t, k)) return null;
+    if (levelInfo(t, p).reached >= 1) return 'pass';
+    const over = t.period === 'week' ? p < weekStart(today) : p < today;
+    if (!over) return 'pending';
+    return state.fines[fineKey(t, p)] ? 'paid' : 'fail';
   }
 
   const threshold = () => (Number(state.settings.streakThreshold) || 80) / 100;
@@ -210,14 +229,11 @@
 
   /* ---------------- Mutations ---------------- */
   function mutate(fn) {
-    const xp0 = totalXP();
-    const lv0 = rankInfo(xp0).level;
+    const s0 = totalScore();
     fn();
-    if (!save()) { state = load(); renderAll(); return false; }
-    const xp1 = totalXP();
-    if (xp1 > xp0) toast(`+${xp1 - xp0} XP`, 'xp');
-    const r1 = rankInfo(xp1);
-    if (r1.level > lv0) toast(`🎉 Lên cấp ${r1.level}: ${r1.cur.name}!`, 'xp');
+    if (!save()) { state = load(); evCache = null; renderAll(); return false; }
+    const s1 = totalScore();
+    if (s1 !== s0) toast(`${signed(s1 - s0)} điểm`, s1 > s0 ? 'xp' : 'error');
     renderHeader();
     return true;
   }
@@ -273,16 +289,18 @@
 
   /* ---------------- Header ---------------- */
   function renderHeader() {
-    const xp = totalXP();
-    const r = rankInfo(xp);
+    const total = totalScore();
+    const today = todayKey();
+    const unpaid = unpaidFines().length;
     const s = overallStreak();
     $('#topbar').innerHTML = `
       <div class="topbar-inner">
-        <div class="lvl-badge" aria-label="Cấp ${r.level}"><div><small>LV</small><b>${r.level}</b></div></div>
+        <button class="score-badge ${total < 0 ? 'neg' : ''}" data-go="score" aria-label="Tổng điểm ${total}, xem chi tiết"><small>ĐIỂM</small><b>${signed(total)}</b></button>
         <div class="rank-meta">
-          <div class="rank-name">${esc(r.cur.name)}</div>
-          <div class="xpbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(r.pct * 100)}"><i style="width:${r.pct * 100}%"></i></div>
-          <div class="rank-xp num">${r.next ? `${xp} / ${r.next.xp} XP · còn ${r.next.xp - xp} để lên ${esc(r.next.name)}` : `${xp} XP · cấp cao nhất`}</div>
+          <div class="rank-name">Hôm nay ${signed(scoreBetween(today, today))} điểm</div>
+          <div class="rank-xp">${unpaid
+            ? `<button class="link-btn" data-go="score">⚠️ ${unpaid} lần trượt chưa đóng phạt (${signed(-unpaid * PENALTY())})</button>`
+            : 'Không có khoản phạt nào đang chờ'}</div>
         </div>
         <div class="streak-pill" title="Chuỗi ngày đạt ≥ ${state.settings.streakThreshold}% việc hằng ngày">🔥 ${s}<span>ngày</span></div>
       </div>`;
@@ -300,7 +318,11 @@
     const u = unitFor(t);
     const fill = Math.min(100, (li.p / top) * 100);
     const ticks = li.levels.slice(0, -1).map((l) => `<s style="left:${(l.target / top) * 100}%" title="${esc(l.name)}: ${l.target}"></s>`).join('');
-    const badge = li.reached ? `<span class="lv lv${Math.min(li.reached, 5)}">${esc(li.levels[li.reached - 1].name)}</span>` : '';
+    const badge = li.reached && li.levels.length > 1 ? `<span class="lv lv${Math.min(li.reached, 5)}">${esc(li.levels[li.reached - 1].name)}</span>` : '';
+    const st = scoreStatus(t, k);
+    const pts = st === 'pass' ? `<span class="pts plus">${signed(REWARD())}</span>`
+      : st === 'fail' ? `<span class="pts minus">${signed(-PENALTY())}</span>`
+      : st === 'paid' ? '<span class="pts paid">Đã phạt</span>' : '';
     const streak = taskStreak(t);
 
     let meta;
@@ -322,7 +344,7 @@
     const body = `
       <span class="task-emoji" aria-hidden="true">${esc(t.emoji || '⭐')}</span>
       <span class="task-body">
-        <span class="task-name"><span class="nm">${esc(t.name)}</span>${badge}${streak >= 2 ? `<span class="task-streak">🔥${streak}</span>` : ''}</span>
+        <span class="task-name"><span class="nm">${esc(t.name)}</span>${badge}${pts}${streak >= 2 ? `<span class="task-streak">🔥${streak}</span>` : ''}</span>
         <span class="task-meta" style="display:block">${meta}</span>
         ${showTrack ? `<span class="lvtrack" style="display:block"><i style="width:${fill}%"></i>${ticks}</span>` : ''}
         ${dots}
@@ -388,11 +410,19 @@
           <div class="summary-lines">
             <div class="row"><span>Việc hằng ngày</span><b>${dDone}/${dLive.length}</b></div>
             <div class="row"><span>Mục tiêu tuần</span><b>${wDone}/${wLive.length}</b></div>
+            <div class="row"><span>Điểm ${k === today ? 'hôm nay' : 'ngày này'}</span><b>${signed(scoreBetween(k, k))}</b></div>
             <div class="row"><span>Tiến độ tuần</span><b>${pct(wr)}</b></div>
             <div class="mini-bar"><i style="width:${(wr || 0) * 100}%"></i></div>
           </div>
         </div>
       </div>`;
+
+    const unpaid = unpaidFines();
+    if (unpaid.length) {
+      html += `<button class="banner" data-act="goscore">⚠️ <span><b>${unpaid.length} lần trượt chưa đóng phạt</b> (${signed(-unpaid.length * PENALTY())} điểm). Bấm để ghi nhận đóng phạt và lấy lại điểm.</span></button>`;
+    }
+    const pendingToday = k === today ? state.tasks.filter((t) => t.period === 'day' && scoreStatus(t, k) === 'pending').length : 0;
+    if (pendingToday) html += `<p class="footnote">Còn ${pendingToday} việc hôm nay chưa xong: mỗi việc bỏ lỡ sẽ bị ${signed(-PENALTY())} điểm khi qua ngày.</p>`;
 
     if (!state.tasks.length) {
       html += `<div class="card empty" style="margin-top:12px"><b>Chưa có nhiệm vụ nào</b>Tạo nhiệm vụ đầu tiên để bắt đầu.<br><br>
@@ -415,9 +445,6 @@
 
   /* ---------------- Quests tab ---------------- */
   function renderQuests() {
-    const xp = totalXP();
-    const cur = rankInfo(xp);
-    const sortedRanks = [...state.ranks].sort((a, b) => a.xp - b.xp);
     let html = `
       <div class="section-title" style="margin-top:6px"><h2>Nhiệm vụ của bạn</h2>
         <button class="btn primary small" data-act="newtask">＋ Thêm</button></div>`;
@@ -430,7 +457,7 @@
           <span class="task-emoji" aria-hidden="true">${esc(t.emoji || '⭐')}</span>
           <div style="min-width:0">
             <div class="task-name"><span class="nm">${esc(t.name)}</span></div>
-            <div class="task-meta">${TYPE_LABEL[t.type]} · ${PERIOD_LABEL[t.period]} · ${Number(t.xp) || 0} XP/mức</div>
+            <div class="task-meta">${TYPE_LABEL[t.type]} · ${PERIOD_LABEL[t.period]}</div>
             <div class="quest-levels">${levels.map((l, j) => `<span class="lv lv${Math.min(j + 1, 5)}">${esc(l.name)} · ${fmtNum(l.target)} ${esc(unitFor(t))}</span>`).join('')}</div>
           </div>
           <div class="quest-actions">
@@ -441,20 +468,7 @@
         </div>`;
     });
     html += '</div>';
-    html += `<p class="footnote">Mỗi nhiệm vụ có thể có nhiều mức (ví dụ Đồng → Bạc → Vàng). Mỗi mức đạt được trong ngày/tuần cộng thêm XP. Nhiệm vụ tính là “hoàn thành” khi đạt mức đầu tiên.</p>`;
-
-    html += `<div class="section-title"><h2>Cấp bậc theo tổng XP</h2><span class="small muted num">Bạn có ${xp} XP</span></div>
-      <div class="card stack">`;
-    sortedRanks.forEach((r, i) => {
-      const isCur = cur.cur === r;
-      html += `<div class="rank-row ${isCur ? 'cur' : ''}">
-          <span class="idx" aria-label="Cấp ${i + 1}">${i + 1}</span>
-          <input value="${esc(r.name)}" data-act="rank-name" data-i="${state.ranks.indexOf(r)}" aria-label="Tên cấp ${i + 1}">
-          <span class="input-suffix" data-suffix="XP"><input type="number" inputmode="numeric" min="0" step="10" value="${r.xp}" data-act="rank-xp" data-i="${state.ranks.indexOf(r)}" aria-label="XP cần cho cấp ${i + 1}" ${i === 0 ? 'disabled' : ''}></span>
-          <button class="icon-btn" data-act="rank-del" data-i="${state.ranks.indexOf(r)}" aria-label="Xoá cấp ${i + 1}" ${i === 0 ? 'disabled' : ''}>✕</button>
-        </div>`;
-    });
-    html += `<button class="btn ghost small" data-act="rank-add">＋ Thêm cấp</button></div>`;
+    html += `<p class="footnote">Đạt mức đầu tiên trong ngày (việc tuần: trong tuần) được ${signed(REWARD())} điểm, trượt bị ${signed(-PENALTY())} điểm. Các mức cao hơn (ví dụ Bạc, Vàng) là huy hiệu để phấn đấu thêm.</p>`;
     $('#tab-quests').innerHTML = html;
   }
 
@@ -498,11 +512,10 @@
 
   function openTaskDlg(id) {
     editingId = id || null;
-    const t = id ? getTask(id) : { name: '', emoji: '⭐', type: 'check', period: 'day', unit: '', xp: 10, levels: [{ name: 'Đạt', target: 1 }] };
+    const t = id ? getTask(id) : { name: '', emoji: '⭐', type: 'check', period: 'day', unit: '', levels: [{ name: 'Đạt', target: 1 }] };
     F('name').value = t.name;
     F('emoji').value = t.emoji || '';
     F('unit').value = t.unit || '';
-    F('xp').value = t.xp ?? 10;
     F('type').value = t.type;
     F('period').value = t.period;
     renderLevelRows(sortedLevels(t));
@@ -551,7 +564,6 @@
       type,
       period: F('period').value,
       unit: type === 'count' || type === 'number' ? F('unit').value.trim() : '',
-      xp: Math.max(0, Math.round(Number(F('xp').value) || 0)),
       levels: rows,
     };
 
@@ -577,7 +589,7 @@
 
   $('#deleteTask').addEventListener('click', () => {
     const t = getTask(editingId);
-    if (!t || !confirm(`Xoá nhiệm vụ “${t.name}”?\nToàn bộ dữ liệu và XP của nhiệm vụ này sẽ mất.`)) return;
+    if (!t || !confirm(`Xoá nhiệm vụ “${t.name}”?\nToàn bộ dữ liệu và điểm của nhiệm vụ này sẽ mất.`)) return;
     for (const k of Object.keys(state.logs)) {
       if (t.type === 'photo') removePhoto(state.logs[k][t.id]);
       setLog(k, t.id, null);
@@ -589,7 +601,7 @@
     toast('Đã xoá nhiệm vụ');
   });
 
-  for (const d of [dlg, $('#photoDlg')]) {
+  for (const d of [dlg, $('#photoDlg'), $('#fineDlg')]) {
     d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
   }
 
@@ -708,7 +720,7 @@
         <div class="card tile"><div class="k">Hoàn thành TB</div><div class="v">${pct(avg)}</div><div class="s">việc hằng ngày · ${rangeName}</div></div>
         <div class="card tile"><div class="k">Ngày đạt chuẩn</div><div class="v num">${okDays}<small class="muted" style="font-size:15px">/${counted.length}</small></div><div class="s">≥ ${state.settings.streakThreshold}% việc hằng ngày</div></div>
         <div class="card tile"><div class="k">Chuỗi hiện tại</div><div class="v">🔥 ${overallStreak()}</div><div class="s">Kỷ lục: ${bestStreak()} ngày</div></div>
-        <div class="card tile"><div class="k">XP kiếm được</div><div class="v num">${xpBetween(start, today)}</div><div class="s">Tổng: ${totalXP()} XP</div></div>
+        <div class="card tile"><div class="k">Điểm trong kỳ</div><div class="v num">${signed(scoreBetween(start, null))}</div><div class="s">Tổng: ${signed(totalScore())} điểm</div></div>
       </div>`;
 
     // Bar chart
@@ -829,6 +841,125 @@
     $('#tab-stats').innerHTML = html;
   }
 
+  /* ---------------- Score tab ---------------- */
+  const FINE_IDEAS = ['Chuyển 50k vào quỹ', '50 cái hít đất', 'Chạy thêm 2 km', 'Không ăn vặt 1 ngày', 'Dọn dẹp nhà'];
+  const periodLabel = (t, k) => (t.period === 'week' ? `Tuần ${fmtDM(k)} – ${fmtDM(addDays(k, 6))}` : `${DOW[dowIdx(k)]} ${fmtDMY(k)}`);
+  const evChip = (e) => `<span class="pts ${e.pass ? 'plus' : e.fine ? 'paid' : 'minus'}">${esc(e.t.emoji || '')} ${esc(e.t.name)} ${e.pass ? signed(REWARD()) : e.fine ? 'đã phạt' : signed(-PENALTY())}</span>`;
+
+  function renderScore() {
+    const today = todayKey();
+    const W = Math.max(280, ($('#tab-score').clientWidth || 340) - 28);
+    const R = REWARD(), P = PENALTY();
+    const ev = scoreEvents();
+    const pass = ev.filter((e) => e.pass);
+    const fails = ev.filter((e) => !e.pass);
+    const paid = fails.filter((e) => e.fine);
+    const unpaid = fails.filter((e) => !e.fine);
+    const total = totalScore();
+    const start = state.settings.scoreStart || today;
+    lineCharts.delete('score');
+
+    let html = `
+      <div class="card score-hero">
+        <div class="k">Tổng điểm</div>
+        <div class="big ${total < 0 ? 'neg' : ''}">${signed(total)}</div>
+        <div class="small muted">Tính từ ${fmtDMY(start)} · đạt ${signed(R)} · trượt ${signed(-P)}</div>
+        <div class="score-break">
+          <div><b class="num">${pass.length}</b><span>lần đạt</span><em class="pos-text">${signed(pass.length * R)}</em></div>
+          <div><b class="num">${fails.length}</b><span>lần trượt</span><em class="neg-text">${signed(-fails.length * P)}</em></div>
+          <div><b class="num">${paid.length}</b><span>đã đóng phạt</span><em class="pos-text">${signed(paid.length * P)}</em></div>
+        </div>
+      </div>`;
+
+    // Điểm tích luỹ 30 ngày gần nhất
+    const cStart = start > addDays(today, -29) ? start : addDays(today, -29);
+    let cum = scoreBetween(null, addDays(cStart, -1));
+    const byDay = {};
+    for (const e of ev) if (e.at >= cStart && e.at <= today) byDay[e.at] = (byDay[e.at] || 0) + evPoints(e);
+    const pts = rangeKeys(cStart, today).map((k) => ({ k, v: (cum += byDay[k] || 0) }));
+    html += `<div class="card chart-card" style="margin-top:12px"><h3>Điểm tích luỹ</h3>`;
+    html += pts.length >= 2
+      ? `<div class="sub">${pts.length} ngày gần nhất · điểm cuối mỗi ngày</div><div class="chart">${lineChartSVG('score', pts, cStart, today, W, 'điểm')}</div>`
+      : '<div class="sub">Biểu đồ sẽ hiện khi có từ 2 ngày tính điểm trở lên.</div>';
+    html += '</div>';
+
+    // Chưa đóng phạt
+    html += `<div class="section-title"><h2>Chưa đóng phạt</h2><span class="small muted">${unpaid.length ? signed(-unpaid.length * P) + ' điểm' : ''}</span></div>`;
+    html += unpaid.length
+      ? `<div class="card list">${unpaid.slice().reverse().map((e) => `
+          <div class="fine-row">
+            <span class="task-emoji sm" aria-hidden="true">${esc(e.t.emoji || '⭐')}</span>
+            <div class="grow"><div class="nm">${esc(e.t.name)}</div><div class="small muted">${periodLabel(e.t, e.k)} · <span class="neg-text">${signed(-P)}</span></div></div>
+            <button class="btn small primary" data-act="payfine" data-key="${esc(fineKey(e.t, e.k))}">Đóng phạt</button>
+          </div>`).join('')}</div>`
+      : '<div class="card empty small">🎉 Không có lần trượt nào cần đóng phạt.</div>';
+
+    // Đã đóng phạt
+    if (paid.length) {
+      const sorted = paid.slice().sort((a, b) => (b.fine.paidAt || '').localeCompare(a.fine.paidAt || '') || (b.at < a.at ? -1 : 1));
+      html += `<div class="section-title"><h2>Đã đóng phạt</h2><span class="small muted">${signed(paid.length * P)} điểm</span></div>
+        <div class="card list">${sorted.slice(0, 50).map((e) => `
+          <div class="fine-row">
+            <span class="task-emoji sm" aria-hidden="true">${esc(e.t.emoji || '⭐')}</span>
+            <div class="grow"><div class="nm">${esc(e.t.name)} <span class="small muted">· ${periodLabel(e.t, e.k)}</span></div>
+              <div class="fine-note">“${esc(e.fine.note)}”</div>
+              <div class="small muted">Đóng ngày ${fmtDMY(e.fine.paidAt)} · <span class="pos-text">${signed(P)}</span></div></div>
+            <button class="btn small ghost" data-act="unpay" data-key="${esc(fineKey(e.t, e.k))}">Huỷ</button>
+          </div>`).join('')}</div>`;
+    }
+
+    // Lịch sử
+    let hist = '';
+    const upcoming = ev.filter((e) => e.at > today);
+    if (upcoming.length) {
+      hist += `<div class="hist-day"><div class="hist-head"><b>Tuần này <span class="small muted">(chốt vào CN)</span></b><span class="num pos-text">${signed(upcoming.reduce((a, e) => a + evPoints(e), 0))}</span></div>
+        <div class="hist-items">${upcoming.map(evChip).join('')}</div></div>`;
+    }
+    const hFrom = addDays(today, -13) > start ? addDays(today, -13) : start;
+    for (const d of rangeKeys(hFrom, today).reverse()) {
+      const list = ev.filter((e) => e.at === d);
+      if (!list.length) continue;
+      const net = list.reduce((a, e) => a + evPoints(e), 0);
+      hist += `<div class="hist-day"><div class="hist-head"><b>${d === today ? 'Hôm nay' : DOW_FULL[dowIdx(d)] + ' ' + fmtDM(d)}</b><span class="num ${net < 0 ? 'neg-text' : 'pos-text'}">${signed(net)}</span></div>
+        <div class="hist-items">${list.map(evChip).join('')}</div></div>`;
+    }
+    html += `<div class="section-title"><h2>Lịch sử 14 ngày</h2></div>
+      <div class="card list">${hist || '<div class="empty small">Chưa có điểm nào. Hoàn thành một việc hôm nay để nhận điểm đầu tiên!</div>'}</div>
+      <p class="footnote">Việc hằng ngày được chấm mỗi ngày, việc hằng tuần được chấm khi hết tuần (CN). Đạt = đạt mức yêu cầu đầu tiên. Việc chưa xong hôm nay chỉ bị trừ khi đã qua ngày.</p>`;
+    $('#tab-score').innerHTML = html;
+  }
+
+  const fineDlg = $('#fineDlg');
+  const fineForm = $('#fineForm');
+  let fineTarget = null;
+
+  function openFineDlg(key) {
+    const e = scoreEvents().find((x) => !x.pass && fineKey(x.t, x.k) === key);
+    if (!e) return;
+    fineTarget = key;
+    $('#fineWhat').innerHTML = `${esc(e.t.emoji || '')} <b>${esc(e.t.name)}</b> · ${periodLabel(e.t, e.k)} · trượt <b class="neg-text">${signed(-PENALTY())}</b>`;
+    $('#fineSubmit').textContent = `Đã đóng phạt (${signed(PENALTY())})`;
+    fineForm.elements.namedItem('note').value = '';
+    $('#fineError').textContent = '';
+    const used = Object.values(state.fines).sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '')).map((f) => f.note);
+    const ideas = [...new Set([...used, ...FINE_IDEAS])].slice(0, 6);
+    $('#fineSuggest').innerHTML = ideas.map((x) => `<button type="button" class="chip" data-fill="${esc(x)}">${esc(x)}</button>`).join('');
+    fineDlg.showModal();
+  }
+  fineForm.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fill]');
+    if (b) fineForm.elements.namedItem('note').value = b.dataset.fill;
+  });
+  fineForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const note = fineForm.elements.namedItem('note').value.trim();
+    if (!note) { $('#fineError').textContent = 'Hãy ghi lại bạn đã đóng phạt bằng gì.'; return; }
+    const key = fineTarget;
+    mutate(() => { state.fines[key] = { note, paidAt: todayKey() }; });
+    fineDlg.close();
+    renderAll();
+  });
+
   /* ---------------- Settings tab ---------------- */
   function storageChars() {
     let n = 0;
@@ -844,7 +975,19 @@
     const quota = 5 * 1024 * 1024;
     const photoCount = Object.keys(photos).length;
     $('#tab-settings').innerHTML = `
-      <div class="section-title" style="margin-top:6px"><h2>Chuỗi ngày</h2></div>
+      <div class="section-title" style="margin-top:6px"><h2>Điểm số</h2></div>
+      <div class="card">
+        <div class="setting">
+          <div class="set-grid">
+            <label class="field"><span>Điểm khi đạt</span><input type="number" inputmode="numeric" min="0" step="1" id="setReward" value="${REWARD()}"></label>
+            <label class="field"><span>Điểm trừ khi trượt</span><input type="number" inputmode="numeric" min="0" step="1" id="setPenalty" value="${PENALTY()}"></label>
+          </div>
+          <label class="field"><span>Tính điểm từ ngày</span><input type="date" id="setScoreStart" value="${esc(state.settings.scoreStart)}" max="${todayKey()}"></label>
+          <span class="small muted">Đổi các giá trị này sẽ tính lại điểm cho toàn bộ lịch sử. Những ngày trước “tính điểm từ ngày” không bị trừ điểm.</span>
+        </div>
+      </div>
+
+      <div class="section-title"><h2>Chuỗi ngày</h2></div>
       <div class="card">
         <div class="setting">
           <div class="setting-head"><span>Ngưỡng “ngày đạt chuẩn”</span><b id="thrVal">${state.settings.streakThreshold}%</b></div>
@@ -908,7 +1051,7 @@
 
   /* ---------------- Tabs & render ---------------- */
   let currentTab = 'today';
-  const RENDER = { today: renderToday, quests: renderQuests, stats: renderStats, settings: renderSettings };
+  const RENDER = { today: renderToday, quests: renderQuests, score: renderScore, stats: renderStats, settings: renderSettings };
 
   function showTab(name) {
     if (!RENDER[name]) name = 'today';
@@ -926,6 +1069,7 @@
   }
 
   $$('.tabbtn').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.go)));
+  $('#topbar').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) showTab(b.dataset.go); });
 
   /* ---------------- Events ---------------- */
   const main = $('#main');
@@ -991,24 +1135,17 @@
         $(`#tab-quests [data-act="${act}"][data-id="${id}"]`)?.focus({ preventScroll: true });
         break;
       }
-      case 'rank-add': {
-        const max = Math.max(...state.ranks.map((r) => r.xp));
-        state.ranks.push({ name: `Cấp ${state.ranks.length + 1}`, xp: max + 1000 });
-        save(); renderQuests(); renderHeader();
+      case 'payfine': openFineDlg(el.dataset.key); break;
+      case 'unpay':
+        if (!confirm('Huỷ ghi nhận đóng phạt này? Điểm sẽ bị trừ lại.')) break;
+        mutate(() => { delete state.fines[el.dataset.key]; });
+        renderScore();
         break;
-      }
-      case 'rank-del': {
-        const i = Number(el.dataset.i);
-        if (state.ranks.length <= 1) break;
-        if (!confirm(`Xoá cấp “${state.ranks[i].name}”?`)) break;
-        state.ranks.splice(i, 1);
-        save(); renderQuests(); renderHeader();
-        break;
-      }
+      case 'goscore': showTab('score'); break;
       case 'range': statRange = el.dataset.v; renderStats(); break;
       case 'export': exportData(); break;
       case 'reset':
-        if (!confirm('Xoá toàn bộ nhiệm vụ, lịch sử, ảnh và XP? Không thể hoàn tác.')) break;
+        if (!confirm('Xoá toàn bộ nhiệm vụ, lịch sử, ảnh và điểm? Không thể hoàn tác.')) break;
         localStorage.removeItem(KEY);
         localStorage.removeItem(PHOTO_KEY);
         state = defaultState();
@@ -1037,6 +1174,20 @@
       save(); renderHeader();
       return;
     }
+    if (el.id === 'setReward' || el.id === 'setPenalty') {
+      const v = Math.max(0, Math.round(Number(el.value) || 0));
+      state.settings[el.id === 'setReward' ? 'reward' : 'penalty'] = v;
+      el.value = v;
+      save(); renderHeader();
+      return;
+    }
+    if (el.id === 'setScoreStart') {
+      if (el.value) {
+        state.settings.scoreStart = el.value > todayKey() ? todayKey() : el.value;
+        save(); renderHeader();
+      }
+      return;
+    }
     const act = el.dataset.act, id = el.dataset.id, k = viewDate;
     if (act === 'num') {
       const raw = el.value.trim().replace(',', '.');
@@ -1060,14 +1211,6 @@
       } catch {
         toast('Không đọc được ảnh này', 'error');
       }
-    } else if (act === 'rank-name' || act === 'rank-xp') {
-      const r = state.ranks[Number(el.dataset.i)];
-      if (!r) return;
-      if (act === 'rank-name') r.name = el.value.trim() || r.name;
-      else r.xp = Math.max(0, Math.round(Number(el.value) || 0));
-      state.ranks.sort((a, b) => a.xp - b.xp);
-      state.ranks[0].xp = 0;
-      save(); renderQuests(); renderHeader();
     }
   });
 
@@ -1133,11 +1276,11 @@
 
   // Đồng bộ khi mở nhiều tab
   addEventListener('storage', (e) => {
-    if (e.key === KEY || e.key === PHOTO_KEY) { state = load(); photos = loadPhotos(); renderAll(); }
+    if (e.key === KEY || e.key === PHOTO_KEY) { state = load(); photos = loadPhotos(); evCache = null; renderAll(); }
   });
 
   /* ---------------- Init ---------------- */
-  if (!localStorage.getItem(KEY)) save();
+  save(); // ghi lại cài đặt mặc định mới (vd. ngày bắt đầu tính điểm) cho dữ liệu cũ
   renderHeader();
   showTab(location.hash.slice(1) || 'today');
 })();
